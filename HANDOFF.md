@@ -1,0 +1,6 @@
+# LaneLab 0.1
+Intent: music-on solo practice for spacing and attack timing. The owner wants a low-effort setup in VS Code, usable with any coding assistant.
+Current implementation: index.html contains UI, inline CSS, Canvas 2D and plain JS. tick advances a fixed 120 Hz simulation, frame schedules ticks, draw paints. All timing and distances are provisional. The arena uses fixed screen framing. No camera pan, real matchup AI, waves, rewind, HP, upgrades or calibrated champion data yet.
+Verified: node test.cjs passes with DOM/canvas stubs. Browser smoke test pending because the original environment lacked Chromium. Optional smoke.py requires Python Playwright and its Chromium installation. Neither is needed to play.
+Next step: verify in Chrome on Mac, especially right click, E drag, the settings panel at laptop height, and pause on blur. Then add local CSV export for input, movement onset, projectile launch and hit times. Preserve the no-install path. Compare counts and timings across frame rates before building minion behavior.
+Calibration: if supplied a recording, keep it private. Request fixed camera and zoom, FPS, ping, attack speed, visible click marks, several near and far attacks and direction changes. Record frame uncertainty. Use held-out attempts for validation. Never present defaults as measurements.
