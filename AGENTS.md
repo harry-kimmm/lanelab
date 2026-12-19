@@ -1,0 +1,3 @@
+# LaneLab contributor instructions
+Read README.md and HANDOFF.md first. Keep the desktop trainer offline and launchable by double-clicking index.html. No account, external assets, build, network or AI runtime required. Use original art and mechanics. Never interact with a live game process. Keep practice recordings, user data and credentials outside the repo.
+Prioritize transfer for a ranged mage player: measurable movement and cast timing, fast retries and optional cues. Label estimates clearly. Make small changes, run node test.cjs and check the browser when possible. Document results and the next step in HANDOFF.md before switching assistants. Ask before publishing new changes.
