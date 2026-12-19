@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LaneLab • Practice</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0a1015;color:#edf5f6;font:14px system-ui;--mint:#6df3c4;--line:#24323a}
+header,footer,.row,label{display:flex;align-items:center;gap:12px}
+header,footer{padding:14px 22px;background:#0f171e}header{border-bottom:1px solid var(--line)}
+strong{font-size:21px;letter-spacing:-1px}strong span,b{color:var(--mint)}i{background:var(--mint);width:24px;height:22px;display:block;clip-path:polygon(33% 0,58% 0,26% 76%,50% 76%,82% 0,100% 0,64% 100%,0 100%)}
+button,select,kbd{background:#192630;color:inherit;border:1px solid #344550;padding:8px 12px;border-radius:7px;font:inherit;cursor:pointer}button:hover,select:hover{border-color:var(--mint)}kbd{cursor:auto;padding:3px 7px;font:12px monospace}
+main{display:grid;grid-template-columns:1fr 258px;height:calc(100dvh - 124px);min-height:490px}section{position:relative;overflow:hidden}canvas{position:absolute;width:100%;height:100%;cursor:crosshair}
+aside{background:#101920;border-left:1px solid var(--line);padding:20px;overflow:auto}h2,small{font:600 11px monospace;text-transform:uppercase;letter-spacing:1.3px;color:#99aeb9}h2{margin:0 0 14px}label{justify-content:space-between;margin:9px 0;color:#c3d0d7}
+select,input[type=range]{width:100%}input{accent-color:var(--mint)}input[type=checkbox]{width:16px;height:16px}
+hr{border:0;border-bottom:1px solid var(--line);margin:19px 0}
+.row{justify-content:space-between;margin:10px 0}output,b{font:14px monospace;color:var(--mint)}
+footer{border-top:1px solid var(--line);justify-content:center;flex-wrap:wrap;color:#b7c9d2;font-size:13px}
+.stats{position:absolute;left:22px;top:20px;display:flex;gap:24px;pointer-events:none}.stats b{display:block;font-size:23px;margin-top:4px;color:white}
+#note{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);background:#0c171dda;padding:10px 16px;border:1px solid #31464e;border-radius:24px;white-space:nowrap;pointer-events:none}
+@media(max-width:900px){main{grid-template-columns:1fr 207px}aside{padding:12px}footer{gap:8px}header small{display:none}}
+</style>
+<header><i></i><strong>Lane<span>Lab</span></strong><small> / Practice arena</small><div style="flex:1"></div><button id="pause">Pause</button><button id="reset">↻ Reset</button></header>
+<main><section><canvas></canvas><div class="stats"><div><small>Hits</small><b id="hits"></b></div><div><small>Cancels</small><b id="cancels"></b></div><div><small>Dodged</small><b id="dodge"></b></div></div><div id="note"></div></section>
+<aside><h2>Drill</h2><select id="mode" aria-label="Drill"><option>Stationary target</option><option>Return fire</option></select>
+<hr><h2>Cooldowns</h2><div id="cds"></div><hr><h2>Display</h2>
+<label>Attack range<input id="ring" type="checkbox" checked></label>
+<label>Enemy reach<input id="danger" type="checkbox"></label>
+<label>Show timers<input id="timers" type="checkbox" checked></label>
+<label>Clamp beam origin<input id="clamp" type="checkbox" checked></label>
+<hr><h2>Calibration</h2><div id="tuning"></div><button id="defaults">Restore defaults</button></aside></main>
+<footer><kbd>Right click</kbd> Move / attack <kbd>S</kbd> Stop <kbd>Q</kbd> Prime shot <kbd>E</kbd> Drag beam <kbd>Space</kbd> Pause <kbd>R</kbd> Reset</footer>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
+const params={}, specs=[
+ ['speed','Move speed',340,180,500,10,' u/s'],['wind','Windup',230,60,500,10,' ms'],
+ ['interval','Attack period',1250,550,1700,10,' ms'],['delay','Added delay',0,0,200,5,' ms'],['rate','Sim speed',100,25,125,5,'%']];
+for(const [key,name,v,lo,hi,step,unit] of specs){
+ $('tuning').insertAdjacentHTML('beforeend','<label for="'+key+'">'+name+'<output id="'+key+'Val"></output></label><input type="range" id="'+key+'" min="'+lo+'" max="'+hi+'" step="'+step+'" value="'+v+'">');
+ const slider=$(key); slider.oninput=()=>{$(key+'Val').value=slider.value+unit;params[key]=+slider.value};slider.oninput()
+}
+$('defaults').onclick=()=>specs.forEach(([k,,v])=>{$(k).value=v;$(k).oninput()});
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function toward(a,b,d){const f=d/(dist(a,b)||1);return {x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f}}
+const target={x:1120,y:320}, reach=550;
+let p,goal,attack,windUntil,ready,charge,q,e,shots,beam,aim,cursor,queue,t,hit,cancel,avoided,taken,paused,warn,fire,flash,info,until;
+function reset(){
+ p={x:650,y:530};goal=null;attack=false;windUntil=ready=charge=q=e=t=hit=cancel=avoided=taken=flash=0;
+ shots=[];queue=[];beam=aim=warn=null;fire=2;info='Right-click the coral target to start attacking';until=4;pause(false)
+}
+function pause(v){paused=v;$('pause').textContent=v?'Resume':'Pause';aim=null}
+$('pause').onclick=()=>pause(!paused);$('reset').onclick=$('mode').onchange=reset;reset();
+function tell(msg){info=msg;until=t+1.3}
+function stop(){if(windUntil){cancel++;tell('Canceled before launch')}windUntil=0;attack=false;goal=null}
+function command(fn){queue.push({time:t+params.delay/1000,fn})}
+function origin(a){return dist(p,a)>480&&$('clamp').checked?toward(p,a,480):a}
+function laser(a,b){
+ const start=origin(a),end=toward(start,b,620);return {start,end,expires:t+.24}
+}
+function cast(a,b){
+ if(e>t)return;
+ const l=laser(a,b),s=l.start,h=l.end;
+ if(dist(p,s)>480.01||dist(s,h)<1)return tell('Check origin range and drag direction');
+ e=t+3;beam=l;
+ const u=Math.max(0,Math.min(1,((target.x-s.x)*(h.x-s.x)+(target.y-s.y)*(h.y-s.y))/620**2));
+ if(dist(toward(s,h,620*u),target)<60){hit++;flash=t+.15;tell('Beam hit')}else tell('Beam missed')
+}
+function tick(dt){
+ t+=dt;
+ while(queue.length&&queue[0].time<=t)queue.shift().fn();
+ if(attack){
+  if(dist(p,target)>reach)goal=target;
+  else {goal=null;if(!windUntil&&ready<=t)windUntil=t+params.wind/1000}
+ }
+ if(goal){const d=dist(p,goal);p=toward(p,goal,Math.min(d,params.speed*dt));if(d<=dt*params.speed)goal=null}
+ if(windUntil&&windUntil<=t){
+  shots.push({...p,to:target,fast:charge>t});charge=windUntil=0;ready=t+(params.interval-params.wind)/1000
+ }
+ if($('mode').selectedIndex===1){
+  if(!warn&&t>=fire-.55&&dist(p,target)<850){warn=toward(target,p,910);fire=t+.55}
+  if(t>=fire&&warn){shots.push({...target,to:warn,enemy:true});warn=null;fire=t+2.3}
+  if(t>=fire&&!warn&&dist(p,target)>=850)fire=t+.55
+ }
+ shots=shots.filter(a=>{
+  const d=dist(a,a.to), step=dt*(a.enemy?750:a.fast?2300:1450);
+  Object.assign(a,toward(a,a.to,Math.min(d,step)));
+  if(a.enemy&&dist(p,a)<39){taken++;tell('Hit by return fire');return false}
+  if(d>step)return true;
+  if(a.enemy)avoided++;else{hit++;flash=t+.13}return false
+ })
+}
+let scale,ox,oy;
+function resize(){
+ const w=canvas.clientWidth,h=canvas.clientHeight,dpr=devicePixelRatio;
+ canvas.width=w*dpr;canvas.height=h*dpr;scale=Math.min(w/1760,h/900);ox=(w-1760*scale)/2;oy=(h-900*scale)/2;
+ ctx.setTransform(dpr*scale,0,0,dpr*scale,ox*dpr,oy*dpr)
+}
+new ResizeObserver(resize).observe(canvas);resize();
+function point(ev){const r=canvas.getBoundingClientRect();return {x:Math.min(1720,Math.max(40,(ev.clientX-r.left-ox)/scale)),y:Math.min(860,Math.max(40,(ev.clientY-r.top-oy)/scale))}}
+canvas.oncontextmenu=ev=>ev.preventDefault();
+canvas.onpointermove=ev=>cursor=point(ev);
+canvas.onpointerdown=ev=>{
+ cursor=point(ev);document.activeElement.blur();
+ if(paused||ev.button!==2)return;
+ const pos=cursor;command(()=>{stop();if(dist(pos,target)<55)attack=true;else goal=pos})
+};
+window.onkeydown=ev=>{
+ if(ev.ctrlKey||ev.metaKey||ev.altKey||ev.repeat)return;
+ const k=ev.code;
+ if(k==='Space'){ev.preventDefault();return pause(!paused)}
+ if(k==='KeyR')return reset();
+ if(paused)return;
+ if(k==='Escape')aim=null;
+ if(k==='KeyS')command(stop);
+ if(k==='KeyQ')command(()=>{if(q<=t){charge=t+4;q=t+5;tell('Next shot accelerated')}});
+ if(k==='KeyE'&&cursor&&e<=t)aim=cursor
+};
+window.onkeyup=ev=>{
+ if(ev.code==='KeyE'&&aim){const a=aim,b=cursor;aim=null;command(()=>cast(a,b))}
+};
+window.onblur=()=>pause(true);
+const mint='#64f5c6',red='#ff806e',gold='#ffd588';
+function circle(a,r,c,fill=false,width=2){
+ ctx.beginPath();ctx.arc(a.x,a.y,r,0,Math.PI*2);ctx.lineWidth=width;ctx.fillStyle=ctx.strokeStyle=c;fill?ctx.fill():ctx.stroke()
+}
+function line(a,b,c,width=2){ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.strokeStyle=c;ctx.lineWidth=width;ctx.stroke()}
+function label(a,msg,col){ctx.fillStyle=col;ctx.font='bold 19px monospace';ctx.textAlign='center';ctx.fillText(msg,a.x,a.y-64)}
+function draw(){
+ const mid={x:880,y:450},g=ctx.createRadialGradient(880,450,40,880,450,1000);
+ g.addColorStop(0,'#183339');g.addColorStop(1,'#091219');ctx.fillStyle=g;ctx.fillRect(-ox/scale-1,-oy/scale-1,canvas.width/scale,canvas.height/scale);
+ for(let x=-2500;x<4200;x+=112)for(const s of [-1,1])line({x,y:-300},{x:x+s*2700,y:1200},'#25404780',1);
+ for(const r of [190,202,460])circle(mid,r,'#30525a70');
+ for(const d of [-320,320])line({x:0,y:890+d},{x:1760,y:10+d},'#345054',3);
+ if($('danger').checked)circle(target,850,'#ff786953');
+ if($('ring').checked)circle(p,reach,'#6ef6cd65');
+ if(goal&&!attack){circle(goal,14,mint);line(p,goal,'#80ffdb55')}
+ if(warn)line(target,warn,'#ff836360',33);
+ if(aim){circle(p,480,'#ffd58888');const l=laser(aim,cursor);circle(l.start,10,gold,true);line(l.start,l.end,gold,5)}
+ if(beam&&beam.expires>t){line(beam.start,beam.end,'#ffc97555',52);line(beam.start,beam.end,gold,9)}
+ for(const a of shots)circle(a,a.enemy?14:10,a.enemy?red:a.fast?gold:mint,true);
+ for(const [a,c] of [[p,mint],[target,red]]){
+  ctx.shadowColor=c;ctx.shadowBlur=14;circle(a,32,'#102027',true);circle(a,33,c,false,4);ctx.shadowBlur=0;
+  circle(a,44,c+'55');circle(a,14,c,true);
+ }
+ if(flash>t)circle(target,39,'#ffede1',true);
+ if(charge>t)circle(p,50,gold);
+ if(windUntil)line({x:p.x-34,y:p.y+62},{x:p.x+34-68*(windUntil-t)*1000/params.wind,y:p.y+62},gold,6);
+ label(p,'YOU',mint);label(target,'TARGET',red);
+ $('hits').textContent=hit;$('cancels').textContent=cancel;$('dodge').textContent=avoided+'/'+(avoided+taken);
+ $('note').textContent=paused?'Paused  ·  Space to resume':aim?'Release E to fire  ·  Esc to cancel':t<until?info:attack?'Move after the shot leaves the ring':'Hold E and drag to aim a beam';
+ const html=$('timers').checked?[['Attack',windUntil||ready],['Q  Prime',q],['E  Beam',e],['Return fire',$('mode').selectedIndex?fire:Infinity]].map(([n,v])=>'<div class="row">'+n+'<b>'+(v===Infinity?'Off':v<=t?'Ready':(v-t).toFixed(1)+'s')+'</b></div>').join(''):'Hidden';
+ if($('cds').innerHTML!==html)$('cds').innerHTML=html
+}
+let last=performance.now(),acc=0;
+function frame(now){
+ if(!paused)acc+=Math.min(.1,(now-last)/1000)*params.rate/100;
+ last=now;while(acc>=1/120){tick(1/120);acc-=1/120}
+ draw();requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
+</script></html>
